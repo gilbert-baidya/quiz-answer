@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>508 AI Answer Assistant</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 380px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      padding: 16px;
+    }
+    h1 {
+      font-size: 16px;
+      text-align: center;
+      margin-bottom: 4px;
+      color: #00d4ff;
+    }
+    .subtitle {
+      font-size: 11px;
+      text-align: center;
+      color: #888;
+      margin-bottom: 16px;
+    }
+    .section {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #00d4ff;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      margin-bottom: 4px;
+      color: #ccc;
+    }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #333;
+      border-radius: 6px;
+      background: #0f0f23;
+      color: #e0e0e0;
+      font-size: 13px;
+      margin-bottom: 10px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: #00d4ff;
+      box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.2);
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .toggle-row label { margin-bottom: 0; flex: 1; }
+    .toggle {
+      position: relative;
+      width: 40px;
+      height: 22px;
+    }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #333;
+      border-radius: 22px;
+      transition: 0.3s;
+    }
+    .toggle .slider::before {
+      content: "";
+      position: absolute;
+      width: 16px; height: 16px;
+      left: 3px; bottom: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.3s;
+    }
+    .toggle input:checked + .slider { background: #00d4ff; }
+    .toggle input:checked + .slider::before { transform: translateX(18px); }
+    .toggle input:focus + .slider {
+      box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.4);
+    }
+    .radio-group {
+      display: flex;
+      gap: 16px;
+    }
+    .radio-group label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .radio-group input[type="radio"] {
+      accent-color: #00d4ff;
+    }
+    .btn {
+      width: 100%;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+      margin-bottom: 8px;
+    }
+    .btn:focus-visible {
+      outline: 2px solid #00d4ff;
+      outline-offset: 2px;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #00d4ff, #0090ff);
+      color: #000;
+    }
+    .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn-secondary {
+      background: #2a2a4a;
+      color: #00d4ff;
+      border: 1px solid #00d4ff44;
+    }
+    .btn-secondary:hover { background: #33335a; }
+    .status {
+      text-align: center;
+      font-size: 12px;
+      padding: 6px;
+      border-radius: 6px;
+      display: none;
+      margin-bottom: 8px;
+    }
+    .status.success { display: block; background: #0a3d0a; color: #4cff4c; }
+    .status.error { display: block; background: #3d0a0a; color: #ff4c4c; }
+    .status.loading { display: block; background: #1a1a3d; color: #00d4ff; }
+    .footer {
+      text-align: center;
+      font-size: 10px;
+      color: #555;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <h1>🧠 508 AI Answer Assistant</h1>
+  <p class="subtitle">Section 508 &amp; WCAG Study Helper</p>
+
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+
+  <div class="section">
+    <div class="section-title">🔑 API Settings</div>
+    <label for="apiKey">OpenAI API Key</label>
+    <input type="password" id="apiKey" placeholder="sk-..." aria-label="Enter your OpenAI API key">
+  </div>
+
+  <div class="section">
+    <div class="section-title">⚙️ Preferences</div>
+
+    <label for="language">Preferred Language</label>
+    <select id="language" aria-label="Select preferred language for translations">
+      <option value="English">English</option>
+      <option value="Spanish">Spanish (Español)</option>
+      <option value="French">French (Français)</option>
+      <option value="German">German (Deutsch)</option>
+      <option value="Chinese">Chinese (中文)</option>
+      <option value="Japanese">Japanese (日本語)</option>
+      <option value="Korean">Korean (한국어)</option>
+      <option value="Arabic">Arabic (العربية)</option>
+      <option value="Hindi">Hindi (हिन्दी)</option>
+      <option value="Portuguese">Portuguese (Português)</option>
+    </select>
+
+    <div class="toggle-row">
+      <span id="autoScanLabel">Auto-scan on page load</span>
+      <label class="toggle" for="autoScan">
+        <input type="checkbox" id="autoScan" aria-labelledby="autoScanLabel">
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <label>Save lesson format</label>
+    <div class="radio-group">
+      <label><input type="radio" name="saveFormat" value="txt" checked> .txt</label>
+      <label><input type="radio" name="saveFormat" value="md"> .md</label>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">🚀 Actions</div>
+    <button id="autoAnswerBtn" class="btn btn-primary" aria-label="Auto-answer current question" style="background: linear-gradient(135deg, #ff6b00, #ff3d00); color: #fff;">
+      🤖 Auto Answer
+    </button>
+    <button id="autoAnswerAllBtn" class="btn btn-primary" aria-label="Auto-answer all remaining questions" style="background: linear-gradient(135deg, #ff00d4, #9900ff); color: #fff;">
+      🚀 Auto Answer All
+    </button>
+    <button id="stopAutoBtn" class="btn btn-secondary" aria-label="Stop auto-answering" style="background: #3d0a0a; color: #ff4c4c; border: 1px solid #ff4c4c44;">
+      ⏹ Stop Auto Answer
+    </button>
+    <button id="analyzeBtn" class="btn btn-primary" aria-label="Analyze current page for quiz questions">
+      🔍 Analyze Page
+    </button>
+    <button id="saveLessonBtn" class="btn btn-secondary" aria-label="Save lesson content from current page">
+      📚 Save Lesson
+    </button>
+    <button id="saveSettingsBtn" class="btn btn-secondary" aria-label="Save your settings">
+      💾 Save Settings
+    </button>
+  </div>
+
+  <div class="footer">Built for Reverend Gilbert — Accessibility Study Assistant</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
