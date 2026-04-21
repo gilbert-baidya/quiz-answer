@@ -23,15 +23,19 @@
     } else if (request.action === "autoAnswerAll") {
       autoAnswer(true);
       sendResponse({ status: "started" });
+    } else if (request.action === "autoAnswerNext") {
+      autoAnswerNext();
+      sendResponse({ status: "started" });
     }
     return true;
   });
 
   // Auto-scan check
-  chrome.storage.local.get(["autoScan", "autoAnswerAllRunning"], ({ autoScan, autoAnswerAllRunning }) => {
+  chrome.storage.local.get(["autoScan", "autoAnswerAllRunning", "autoAnswerNextRunning"], ({ autoScan, autoAnswerAllRunning, autoAnswerNextRunning }) => {
     if (autoAnswerAllRunning) {
-      // Auto Answer All is running — continue answering on this new page
       setTimeout(() => autoAnswer(true), 2000);
+    } else if (autoAnswerNextRunning) {
+      setTimeout(() => autoAnswerNext(), 2000);
     } else if (autoScan) {
       setTimeout(analyzePage, 2000);
     }
@@ -338,6 +342,162 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  // ─── Auto Answer + Next Page (no Check button mode) ───
+  async function autoAnswerNext() {
+    await chrome.storage.local.set({ autoAnswerNextRunning: true });
+
+    async function processPage() {
+      const { autoAnswerNextRunning } = await chrome.storage.local.get("autoAnswerNextRunning");
+      if (!autoAnswerNextRunning) {
+        showToast("⏹ Stopped", "#ffaa00");
+        return;
+      }
+
+      const questionData = extractCurrentQuestion();
+      if (!questionData) {
+        // No unanswered question — skip to next
+        const nextBtn = findButtonByText("Next page");
+        if (nextBtn) {
+          showToast("⏭ Skipping...", "#ffaa00");
+          nextBtn.click();
+          return;
+        }
+        await chrome.storage.local.set({ autoAnswerNextRunning: false });
+        showToast("✅ Done!", "#4cff4c");
+        return;
+      }
+
+      // Check for Exam Web Page link
+      let examPageContent = "";
+      const examLink = findExamWebPageLink();
+      if (examLink) {
+        showToast("🔗 Reading Exam Web Page...", "#00d4ff");
+        examPageContent = await readExamWebPage(examLink.href);
+      }
+
+      showToast("🧠 AI is thinking...", "#00d4ff");
+
+      let aiAnswer;
+      try {
+        const response = await chrome.runtime.sendMessage({
+          action: "callClaude",
+          pageText: `SINGLE QUESTION TO ANSWER:\n\nQuestion: ${questionData.question}\n\nChoices:\n${questionData.choices.map((c) => c.full).join("\n")}\n${examPageContent ? `\n--- EXAM WEB PAGE CONTENT ---\n${examPageContent.substring(0, 15000)}\n--- END ---` : ""}\n\nReturn ONLY the correct answer letter (a, b, c, d, or e).`,
+        });
+
+        if (response.success && response.data.questions && response.data.questions.length > 0) {
+          aiAnswer = response.data.questions[0].correct_answer?.toLowerCase().charAt(0);
+        }
+        if (!aiAnswer || !"abcde".includes(aiAnswer)) {
+          const raw = JSON.stringify(response.data).toLowerCase();
+          const m = raw.match(/correct_answer[":\s]+["']?([abcde])/);
+          if (m) aiAnswer = m[1];
+        }
+      } catch (err) {
+        showToast("❌ Error: " + err.message, "#ff4c4c");
+        return;
+      }
+
+      if (!aiAnswer) {
+        showToast("❌ Could not determine answer", "#ff4c4c");
+        return;
+      }
+
+      showToast(`🤖 Selecting: ${aiAnswer.toUpperCase()}`, "#00d4ff");
+      await wait(300);
+      clickRadio(aiAnswer, questionData.radios);
+
+      // Click Next page directly (no Check button)
+      await wait(DELAY);
+      const nextBtn = findButtonByText("Next page");
+      if (nextBtn) {
+        nextBtn.click();
+        console.log("[508 Auto] Clicked Next page");
+        return; // storage flag will trigger on next page
+      }
+
+      await chrome.storage.local.set({ autoAnswerNextRunning: false });
+      showToast("✅ Done!", "#4cff4c");
+    }
+
+    await processPage();
+  }
+
+  // ─── Find "Exam Web Page" link on the page ───
+  function findExamWebPageLink() {
+    const links = document.querySelectorAll("a");
+    for (const link of links) {
+      const text = link.innerText.trim().toLowerCase();
+      if (text.includes("exam web page") || text.includes("exam page") || text.includes("test page")) {
+        console.log("[508 Auto] Found exam link:", link.href);
+        return { href: link.href, element: link };
+      }
+    }
+    // Also check buttons that might be styled links
+    const buttons = document.querySelectorAll("button, [role='button']");
+    for (const btn of buttons) {
+      const text = (btn.innerText || btn.getAttribute("aria-label") || "").trim().toLowerCase();
+      if (text.includes("exam web page") || text.includes("exam page")) {
+        // Extract URL from onclick attribute
+        const onclick = btn.getAttribute("onclick") || "";
+        const urlMatch = onclick.match(/window\.open\(['"]([^'"]+)['"]/)
+          || onclick.match(/location\.href\s*=\s*['"]([^'"]+)['"]/);
+        if (urlMatch) {
+          console.log("[508 Auto] Found exam button with URL:", urlMatch[1]);
+          return { href: urlMatch[1], element: btn };
+        }
+        // No URL found in onclick, return button anyway
+        console.log("[508 Auto] Found exam button (no URL in onclick)");
+        return { href: null, element: btn };
+      }
+    }
+    return null;
+  }
+
+  // ─── Open Exam Web Page, read content, return ───
+  async function readExamWebPage(url) {
+    try {
+      // Resolve relative URLs
+      const fullUrl = new URL(url, window.location.href).href;
+      console.log("[508 Auto] Fetching exam page:", fullUrl);
+
+      // Use fetch to read the page content directly (no new tab needed)
+      const resp = await fetch(fullUrl);
+      const html = await resp.text();
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, "text/html");
+      const content = doc.body.innerText || "";
+      console.log("[508 Auto] Exam page content:", content.substring(0, 300));
+      return content;
+    } catch (err) {
+      console.error("[508 Auto] Error reading exam page:", err);
+
+      // Fallback: click the link, read via new window
+      try {
+        const link = findExamWebPageLink();
+        if (!link) return "";
+        
+        // Store current URL to come back
+        const currentUrl = window.location.href;
+        
+        // Navigate to exam page in same window
+        link.click();
+        await wait(3000);
+        
+        // Read the content
+        const content = document.body.innerText || "";
+        
+        // Navigate back
+        window.history.back();
+        await wait(2000);
+        
+        return content;
+      } catch (e2) {
+        console.error("[508 Auto] Fallback also failed:", e2);
+        return "";
+      }
+    }
+  }
+
   function showToast(msg, color = "#00d4ff") {
     let toast = document.getElementById("a508-toast");
     if (!toast) {
@@ -408,6 +568,15 @@
 
       showToast("🧠 AI is thinking...", "#00d4ff");
 
+      // Check for "Exam Web Page" link — click it, read content, come back
+      let examPageContent = "";
+      const examLink = findExamWebPageLink();
+      if (examLink) {
+        showToast("🔗 Reading Exam Web Page...", "#00d4ff");
+        examPageContent = await readExamWebPage(examLink.href);
+        console.log("[508 Auto] Exam page content length:", examPageContent.length);
+      }
+
       // 2. Send to AI to get the answer
       let aiAnswer;
       try {
@@ -419,8 +588,9 @@ Question: ${questionData.question}
 
 Choices:
 ${questionData.choices.map((c) => c.full).join("\n")}
+${examPageContent ? `\n--- EXAM WEB PAGE CONTENT (inspect this to determine the answer) ---\n${examPageContent.substring(0, 15000)}\n--- END EXAM WEB PAGE ---` : ""}
 
-IMPORTANT: Return ONLY the letter of the correct answer (a, b, c, or d).`,
+IMPORTANT: Return ONLY the letter of the correct answer (a, b, c, d, or e).`,
         });
 
         if (!response.success) {
@@ -433,10 +603,10 @@ IMPORTANT: Return ONLY the letter of the correct answer (a, b, c, or d).`,
         if (data.questions && data.questions.length > 0) {
           aiAnswer = data.questions[0].correct_answer?.toLowerCase().charAt(0);
         }
-        if (!aiAnswer || !"abcd".includes(aiAnswer)) {
+        if (!aiAnswer || !"abcde".includes(aiAnswer)) {
           // Try to extract letter from raw response
           const raw = JSON.stringify(data).toLowerCase();
-          const letterMatch = raw.match(/correct_answer[":\s]+["']?([abcd])/);
+          const letterMatch = raw.match(/correct_answer[":\s]+["']?([abcde])/);
           if (letterMatch) aiAnswer = letterMatch[1];
         }
       } catch (err) {
@@ -444,7 +614,7 @@ IMPORTANT: Return ONLY the letter of the correct answer (a, b, c, or d).`,
         return;
       }
 
-      if (!aiAnswer || !"abcd".includes(aiAnswer)) {
+      if (!aiAnswer || !"abcde".includes(aiAnswer)) {
         showToast("❌ Could not determine answer", "#ff4c4c");
         return;
       }
@@ -460,90 +630,22 @@ IMPORTANT: Return ONLY the letter of the correct answer (a, b, c, or d).`,
         return;
       }
 
-      // 4. Click the "Check" button
+      // 4. Click "Next page" directly after selecting radio
       await wait(DELAY);
-      const checkBtn = findButtonByText("Check");
-      if (!checkBtn) {
-        showToast("❌ Could not find Check button", "#ff4c4c");
-        return;
+      const nextBtn = findButtonByText("Next page");
+      if (nextBtn) {
+        nextBtn.click();
+        console.log("[508 Auto] Clicked Next page");
+        return; // new page load will pick up via storage flag
       }
-      checkBtn.click();
-      console.log("[508 Auto] Clicked Check");
 
-      // 5. Wait and observe the result
-      await wait(DELAY);
-      const result = observeResult();
-
-      if (result === "correct") {
-        showToast("✅ Correct! Moving to next...", "#4cff4c");
-        retryCount = 0;
-
-        if (answerAll) {
-          // Click "Next page" — the page will reload and autoAnswerAllRunning flag
-          // will trigger processCurrentQuestion on the new page automatically
-          await wait(DELAY);
-          const nextBtn = findButtonByText("Next page");
-          if (nextBtn) {
-            nextBtn.click();
-            console.log("[508 Auto] Clicked Next page — waiting for new page load");
-            return; // Stop here; new page load will pick up via storage flag
-          } else {
-            // Check for "Finish attempt"
-            const finishBtn = findButtonByText("Finish attempt");
-            await chrome.storage.local.set({ autoAnswerAllRunning: false });
-            if (finishBtn) {
-              showToast("🎉 All questions answered!", "#4cff4c");
-            } else {
-              showToast("✅ Done — no more pages", "#4cff4c");
-            }
-          }
+      // No Next page — check for Finish attempt
+      await chrome.storage.local.set({ autoAnswerAllRunning: false });
+      const finishBtn = findButtonByText("Finish attempt");
+      if (finishBtn) {
+        showToast("🎉 All questions answered!", "#4cff4c");
       } else {
-        await chrome.storage.local.set({ autoAnswerAllRunning: false });
-        showToast("✅ Correct!", "#4cff4c");
-      }      } else if (result === "incorrect") {
-        retryCount++;
-        console.log(`[508 Auto] Incorrect! Retry ${retryCount}/${MAX_RETRIES}`);
-
-        if (retryCount >= MAX_RETRIES) {
-          showToast(`❌ Wrong ${MAX_RETRIES} times. Skipping...`, "#ff4c4c");
-          retryCount = 0;
-
-          if (answerAll) {
-            await wait(DELAY);
-            const nextBtn = findButtonByText("Next page");
-            if (nextBtn) {
-              nextBtn.click();
-              return; // new page will auto-continue
-            }
-          }
-          return;
-        }
-
-        showToast(`❌ Wrong (attempt ${retryCount}/${MAX_RETRIES}). Trying again...`, "#ffaa00");
-
-        // Click "Try another question like this one"
-        await wait(DELAY);
-        const tryAgainBtn = findButtonByText("Try another question");
-        if (tryAgainBtn) {
-          tryAgainBtn.click();
-          console.log("[508 Auto] Clicked Try another question");
-          await wait(2500);
-          // Process the new question
-          await processCurrentQuestion();
-        } else {
-          showToast("❌ No retry button found", "#ff4c4c");
-          // Try to move on anyway
-          if (answerAll) {
-            await wait(DELAY);
-            const nextBtn = findButtonByText("Next page");
-            if (nextBtn) {
-              nextBtn.click();
-              return; // new page will auto-continue
-            }
-          }
-        }
-      } else {
-        showToast("⚠️ Could not determine result. Check the page.", "#ffaa00");
+        showToast("✅ Done — no more pages", "#4cff4c");
       }
     }
 

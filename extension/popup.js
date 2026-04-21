@@ -34,8 +34,9 @@ async function init() {
   document.getElementById("saveLessonBtn").addEventListener("click", saveLesson);
   document.getElementById("autoAnswerBtn").addEventListener("click", () => sendAutoAnswer("autoAnswer"));
   document.getElementById("autoAnswerAllBtn").addEventListener("click", () => sendAutoAnswer("autoAnswerAll"));
+  document.getElementById("autoNextBtn").addEventListener("click", () => sendAutoAnswer("autoAnswerNext"));
   document.getElementById("stopAutoBtn").addEventListener("click", async () => {
-    await chrome.storage.local.set({ autoAnswerAllRunning: false });
+    await chrome.storage.local.set({ autoAnswerAllRunning: false, autoAnswerNextRunning: false });
     showStatus("⏹ Auto-answer stopped.", "success");
   });
 }

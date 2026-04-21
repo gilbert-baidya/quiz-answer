@@ -72,8 +72,8 @@ If no questions are found, return: {"questions": []}`;
       "Authorization": `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "gpt-4.1-mini",
-      max_tokens: 8000,
+      model: "gpt-5.2",
+      max_completion_tokens: 8000,
       temperature: 0,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
